@@ -1,0 +1,113 @@
+{
+  "schema": 1,
+  "verified_at": "2026-12-04",
+  "versions": {
+    "1.9.8": {
+      "status": "verified",
+      "notes": "MuMuPlayer 1.9.8 / MuMuEmulator 1.9.8 (build 1009008000)；本地启动需应用认证绕过补丁",
+      "token_salt": "qe82",
+      "launch_args": [
+        "--index",
+        "--thumbnail_surface",
+        "--user_id",
+        "--a",
+        "--sp"
+      ],
+      "engine_api": [
+        "/api/player/setting_updated",
+        "/api/player/is_active",
+        "/api/player/state",
+        "/api/player/authentication",
+        "/api/player/terminate",
+        "/api/player/terminateWithoutCheckAgain",
+        "/api/player/clean_disk",
+        "/api/player/install_apk",
+        "/api/player/show_main",
+        "/api/player/open_console",
+        "/api/player/show_feedback_window",
+        "/api/player/showAccountPayUI",
+        "/api/player/triggerReopen"
+      ],
+      "capabilities": [
+        "launch",
+        "boot",
+        "adb",
+        "display",
+        "shell",
+        "screenshot",
+        "ui",
+        "input",
+        "install",
+        "logcat",
+        "file",
+        "multi_instance",
+        "create",
+        "clone",
+        "delete",
+        "hide",
+        "config"
+      ],
+      "manager_sha256": "b316617773e8ef39993ef4610ce5f5732dfe41fde018c5ec50a095cd20c18f30",
+      "engine_sha256": null,
+      "engine_original_sha256": "f4f36e1df5e8bdb9941049018ef07144ef4c3adf7c71a03b814dca81da3dc081",
+      "engine_text_sha256_original": "7319cc1513dcfaf3bdea552e11ee4e4ae1afddc13459759736c774b5a7117b53",
+      "engine_text_sha256_patched": "6ae868c73514bfc2d86d58170d9cfb02c4aedbeaa2b8cda16706e84a2b73aef8"
+    },
+    "1.10.6": {
+      "status": "verified",
+      "notes": "MuMuPlayer 1.10.6 / MuMuEmulator 1.10.6；适用于 rom_version 121.0.97.x 数据盘，需应用认证绕过补丁",
+      "token_salt": "qe82",
+      "launch_args": [
+        "--index",
+        "--thumbnail_surface",
+        "--user_id",
+        "--a",
+        "--sp"
+      ],
+      "engine_api": [
+        "/api/player/setting_updated",
+        "/api/player/is_active",
+        "/api/player/state",
+        "/api/player/authentication",
+        "/api/player/request_account_info",
+        "/api/player/request_device_id",
+        "/api/player/window_size_changed",
+        "/api/player/acceleration_status",
+        "/api/player/terminate",
+        "/api/player/terminateWithoutCheckAgain",
+        "/api/player/clean_disk",
+        "/api/player/install_apk",
+        "/api/player/show_main",
+        "/api/player/open_console",
+        "/api/player/show_feedback_window",
+        "/api/player/showPayWindow",
+        "/api/player/triggerReopen"
+      ],
+      "capabilities": [
+        "launch",
+        "boot",
+        "adb",
+        "display",
+        "shell",
+        "screenshot",
+        "ui",
+        "input",
+        "install",
+        "logcat",
+        "file",
+        "multi_instance",
+        "hide",
+        "config"
+      ],
+      "manager_sha256": "f8cb5b080273593a5fe647cd47f3601a3b55d4a1e228f5fcb00aceb21a2775cb",
+      "engine_sha256": null,
+      "engine_original_sha256": "81d2611f1896db3d4cdb01921dfc9d676a8c83740af08dafa78852ced3757a93",
+      "engine_text_sha256_original": "f34e17e9987b798041287d98591d27eed761e69bf9077dfac8f8ea796d6045be",
+      "engine_text_sha256_patched": "ee97a1c25c42c8d4a0cd62b1e6961b05b274bc539d681330071c6bdf18182f48"
+    }
+  },
+  "policy": {
+    "unknown_version": "warn",
+    "strict": false
+  }
+}

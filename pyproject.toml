@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "openmumu"
+version = "0.2.0"
+description = "Local MuMuPlayer emulator manager with mumuctl automation, no login or cloud dependency"
+readme = "README.md"
+requires-python = ">=3.9"
+authors = [{ name = "OpenMuMu Contributors" }]
+dependencies = []
+keywords = ["mumu", "emulator", "android", "adb", "automation", "macos"]
+classifiers = [
+  "Environment :: Console",
+  "Operating System :: MacOS",
+  "Programming Language :: Python :: 3",
+  "Topic :: Software Development :: Testing",
+]
+
+[project.scripts]
+mumuctl = "openmumu.cli:main"
+mumud = "openmumu.daemon:main"
+
+[tool.setuptools]
+packages = ["openmumu"]
+
+[tool.setuptools.package-data]
+openmumu = ["iosurface_host.c", "compat_data.json"]

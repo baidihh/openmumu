@@ -1,0 +1,27 @@
+# 本地下载内容与模拟器镜像一律不入库
+downloads/
+*.dmg
+*.apk
+*.qcow2
+*.raw
+*.img
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+build/
+dist/
+
+# 系统与编辑器
+.DS_Store
+.idea/
+.vscode/
+*.log
+
+# 临时与备份
+*.orig
+*.bak
+*.tmp
