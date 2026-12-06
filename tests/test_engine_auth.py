@@ -172,7 +172,7 @@ class PrepareEngineTest(unittest.TestCase):
 class ProcessParsingTest(unittest.TestCase):
     def test_recognizes_renamed_open_engine(self):
         text = (
-            "71912 /Users/wh/Library/Application Support/OpenMuMu/engines/"
+            "71912 /Users/example/Library/Application Support/OpenMuMu/engines/"
             "MuMuEmulator-1.9.8-open.app/Contents/MacOS/MuMuEmulator "
             "--index 4 --thumbnail_surface 92 --user_id openmumu --a token --sp 20000\n"
             "72000 /Applications/MuMuPlayer.app/Contents/MacOS/MuMuEmulator.app/"

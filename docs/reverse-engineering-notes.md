@@ -140,7 +140,7 @@ User-Agent: MuMuPlayer/1009008000 CFNetwork/3860.600.21 Darwin/25.5.0
 
 ## 4. 成果：独立客户端 `mumu_ctl.py`
 
-- 位置：本目录下 `mumu_ctl.py`（工作区原位置：`/Users/wh/Documents/workspace/mumu_ctl.py`）
+- 位置：仓库根目录 `mumu_ctl.py`
 - 依赖：仅 Python 标准库
 - 端口：读 `common.json` 的 `remotePort`，失败时回退 21000
 
@@ -294,7 +294,7 @@ MuMuEmulator --index 1 --thumbnail_surface <IOSurfaceID> \
 ### 10.2 快速开始
 
 ```bash
-cd "/Users/wh/Documents/workspace/ai_mac/development/mumu模拟器逆向"
+cd /path/to/openmumu              # 进入仓库根目录
 
 ./mumuctl setup                  # 准备本地引擎（复制、认证补丁、ad-hoc 重签名）
 ./mumuctl doctor                 # 环境自检（引擎、补丁、镜像、UUID、端口、clang）
@@ -390,8 +390,10 @@ python3 examples/automation.py 1
 或直接使用客户端库：
 
 ```python
+import os
 import sys
-sys.path.insert(0, "/Users/wh/Documents/workspace/ai_mac/development/mumu模拟器逆向")
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from openmumu.client import MuMuClient
 
 c = MuMuClient()
