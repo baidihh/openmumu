@@ -288,7 +288,8 @@ def _run_setup(args) -> int:
         return 1
     if not Path(cfg["engine"]).exists():
         print(
-            "错误：找不到 MuMuEmulator 引擎。请先安装 MuMuPlayer：https://mumu.163.com/",
+            "错误：找不到 MuMuEmulator 引擎。请先安装 MuMuPlayer 1.9.8："
+            "https://a11.gdl.netease.com/MuMuPlayer_1.9.8_default.dmg",
             file=sys.stderr,
         )
         return 1

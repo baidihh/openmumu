@@ -505,17 +505,30 @@ MuMu 升级后如果 token 盐值变了，启动会在 `beginLaunch` 后退出�
 
 #### 获取 MuMuPlayer（必须 1.9.8）
 
-1.9.8 的 macOS arm64 安装包约 **611 MB**（文件名 `MuMuPlayer_1.9.8_default_ZzRtCSC.dmg`），
-超过 GitHub 单文件 100 MB 限制，且属于网易版权软件，因此仓库只提供官方下载入口：
+1.9.8 的 macOS arm64 安装包约 **611 MB**（640,392,300 字节），属于网易版权软件，
+且超过 GitHub 单文件 100 MB 限制，因此仓库不存放安装包，只提供官方直链。
 
-- 官方下载页：<https://mumu.163.com/>（选择 Mac 版）
+**1.9.8 官方 CDN 直链**（网易 `a11.gdl.netease.com`，已与本地官方包比对头尾一致）：
+
+<https://a11.gdl.netease.com/MuMuPlayer_1.9.8_default.dmg>
+
+下载后请校验 SHA-256：
+
+```bash
+shasum -a 256 MuMuPlayer_1.9.8_default.dmg
+# 应为：75ad319c941230b3efbe4e00f6eff8e0f05bfb3df4fe34651f8ed59968999204
+```
+
+- 官方页面：<https://mumu.163.com/>（选择 Mac 版）
+- 官方“最新版”接口：<https://mumu.nie.netease.com/api/dl/mac>
+  - 当前会跳转到 1.10.1，**不是** 1.9.8；不要在没确认版本的情况下用它
 - 需要的版本：**1.9.8**；安装后确认 `/Applications/MuMuPlayer.app` 存在
 - 版本说明：
   - 引擎认证补丁支持 1.9.8 与 1.10.6
   - Guest ROM 稳定性补丁（`openmumu/rom_patch.py`）**仅对 1.9.8 生效**
   - 其他版本未验证，`setup` 会按指令窗口唯一匹配校验并拒绝未知版本，不会盲改
 
-如果官网只提供新版本，需要自行保留 1.9.8 安装包；不要使用来源不明的第三方修改版。
+如果 CDN 直链失效，需要自行保留 1.9.8 安装包；不要使用来源不明的第三方修改版。
 
 从源码安装：
 
