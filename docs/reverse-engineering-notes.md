@@ -573,58 +573,47 @@ CI（token 向量/兼容判定/CLI 单测；MuMu 集成测试标记为可选）�
 
 
 
-## 12. Guest 惩罚链分析与兜底（2026-12-08）
+## 12. Guest 惩罚链分析与 SIGSTOP 免疫（2026-12-09）
 
 ### 现象
 
-实例运行约 4.5–13 分钟后 `adb shell` 永久超时；`adb get-state` 有时仍返回
-`device`。Guest 内核日志中可见多个进程发送 `ctl.stop`（surfaceflinger / adbd /
-netd）并伴随 SIGSTOP：
+实例运行约 3–13 分钟后 `adb shell` 永久超时；Guest 内核日志中可见多个进程
+发送 `ctl.stop`（surfaceflinger / adbd / netd）并伴随 SIGSTOP：
 
-- `system_server`（约 273–399s）
-- `nemuinit`（约 283–603s，随后 signal 11）
-- `mediaserver`（约 436–764s，随后 signal 5 并重启）
+- `system_server`（约 197–772s）
+- `nemuinit`（约 213–794s，随后 signal 5/11）
+- `mediaserver`（约 240–523s，随后 signal 5）
+- vold 反复崩溃后，init 按 `reboot_on_failure reboot,vold-failed` 触发整机重启
 
-### 分析结论（MuMu 1.9.8 Guest）
+### 惩罚实现（MuMu 1.9.8 Guest）
 
-- `nemuinit`、`mediaserver`、`vold` 及另外两个系统 ELF 都静态链接了
-  `libcrack_check`（Rust 实现）
-- `nemuinit`：`libcrack_check::apptools::punish_process` @ `0x1B1BD8`，
-  唯一调用点是 `do_bbq3` @ `0x1B06B0`（解析到数值 ≥ 100 时触发）
-- `mediaserver`：`punish_process` @ `0x17B030`，唯一调用点 @ `0x17A3F4`
-- `vold` 与 `mediaserver` 的 `punish_process` 字节完全相同，全盘共 2 份窗口
-- `system_server` 内的 `com.mumu.nemuinit.NemuInitManager` 也会直接执行惩罚；
-  `services.jar` 的 classes.dex 被 MuMu 处理过（解压 CRC 异常），暂不便静态修改
+- `nemuinit` / `mediaserver` / `vold` / `libandroid_runtime.so` 都静态链接了
+  `libcrack_check` 的 Rust 惩罚代码：
+  - `punish_process` 派生线程执行附加动作
+  - `freeze()` 从文件读取 PID 后 `kill(pid, SIGSTOP)`
+- system_server 经 JNI/native 路径直接 `kill(pid, SIGSTOP)` 冻结 adbd 等进程
+- vold 被反复打崩后触发 init 的 `reboot_on_failure` 整机重启
 
-### 已尝试的补丁与结论
+### 最终补丁（`PATCH_VERSION = 14`）
 
-- 已加入 `nemuinit-disable-punish-process` 与 `mediaserver-disable-punish-process`：
-  把入口首指令改为 `ret`，关闭其派生惩罚线程
-- 曾把 `normal_member_entitled_from_value` 全盘 5 份改为恒返回 true，
-  实测反而在 30–280s 就更早触发惩罚（可能被判定为无效授权状态），已回滚
-- 结论：仅靠 Guest 二进制补丁无法完全关闭 MuMu 的试用期惩罚，`system_server`
-  与 `nemuinit` 的定时器仍会 SIGSTOP adbd / surfaceflinger
+1. `init` 忽略 `ctl.stop`（既有补丁），服务不再被停止
+2. **bionic `kill` / `tgkill`：sig == 19 时改为 0 号信号**
+   - `libc.so` 位于 `/apex/com.android.runtime` 的 ext4 payload，镜像内 2 份
+   - 全局免疫所有 SIGSTOP 惩罚，其他信号与 errno 语义不变
+3. `init.rc` 注释 `reboot_on_failure reboot,vold-failed`，阻止崩溃兜底重启
+4. `punish_process` 入口改为 `ret`（vold / nemuinit / mediaserver）
+5. nemuinit 与 libandroid_runtime 中的 SIGSTOP 调用点改为 NOP
+6. `/proc/sysrq-trigger` 字符串替换为 `/dev/null`，odsign 改为 oneshot
 
-### ROM 补丁现状
+### 验证
 
-- `rom_patch.PATCH_VERSION = 7`
-- 保留：init 属性线程生命周期、init 忽略 ctl.stop、vold 校验消息、
-  vold/nemuinit/mediaserver 的 `punish_process`、sysrq 字符串、odsign oneshot
-- 验证方式：重新转换镜像后全盘 `old=0` 且 `new` 数量符合预期；开机后从 Guest
-  `pull` 二进制核对入口指令
-
-### 可靠兜底：watchdog
-
-`./mumuctl watchdog <index>` 每 20–30 秒执行一次
-`adb shell echo __OPENMUMU_OK__`；连续失败达到阈值后通过 daemon 执行
-`close → open → wait_boot`（失败会自动重试一次），实测卡死后约 1 分钟内恢复。
-
-```bash
-./mumuctl watchdog 4 --interval 20 --failures 2
-```
+- 镜像全盘扫描：旧窗口为 0，新窗口数量符合预期（libc 2 份）
+- 开机后从 Guest `pull` libc 与 rc 文件，确认补丁已生效
+- 连续运行 18 分钟以上：`adb shell` 正常、surfaceflinger/adbd 存活、内核日志
+  无 SIGSTOP、无重启；仅剩被 init 忽略的 `ctl.stop` 日志
+- `watchdog` 保留作为异常场景的自动恢复兜底
 
 ### 后续可做
 
-- 逆向 `NemuInitManager` 与 `nemuinit` 定时器，定位 `ctl.stop` / SIGSTOP 的
-  精确调用点
-- 或在 Guest 内增加 init 服务，周期检查 adbd 状态并发送 SIGCONT
+- 继续定位 `NemuInitManager` 与各定时器的触发条件，彻底移除惩罚逻辑而非屏蔽
+- 观察 system_server / vold 的周期性崩溃是否影响长时间稳定性

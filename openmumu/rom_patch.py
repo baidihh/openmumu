@@ -5,12 +5,16 @@
 自定义属性分支还会析构仍 joinable 的 std::thread，导致 PID 1 SIGABRT。
 
 nemuinit 与 mediaserver 的惩罚动作由 libcrack_check::apptools::punish_process
-派生线程执行，把该函数入口改为直接返回可以关闭这些线程；但 MuMu 的试用期
-定时器仍会经 system_server / nemuinit 发送 ctl.stop 与 SIGSTOP，无法只靠
-Guest 二进制补丁完全消除，需要配合 watchdog 自动恢复。
+派生线程执行，把该函数入口改为直接返回可以关闭这些线程；vold 反复崩溃还会
+触发 init 的 reboot_on_failure 整机重启。system_server / nemuinit / mediaserver
+的试用期定时器会持续发送 ctl.stop 与 SIGSTOP，因此补丁分三层：
 
-这里只修改已核实的 AArch64 指令点，不修改 nemuinit 的会员判断，也不绕过 vold
-的磁盘/网络功能。不同 ROM 必须按完整指令窗口唯一匹配，禁止套用固定偏移。
+1. init 侧忽略 ctl.stop，不再停止 surfaceflinger/adbd；
+2. bionic kill/tgkill 把 SIGSTOP（19）降级为 0 号信号，全局免疫惩罚冻结；
+3. 注释 vold 的 reboot_on_failure，避免崩溃兜底导致整机重启。
+
+watchdog 仍可作为异常场景的自动恢复兜底。这里只修改已核实的指令/字符串点，
+不同 ROM 必须按完整窗口唯一匹配，禁止套用固定偏移。
 """
 
 from __future__ import annotations
@@ -26,7 +30,7 @@ from pathlib import Path
 from . import config
 
 STATE_PATH = config.HOME / "rom-patches.json"
-PATCH_VERSION = 7
+PATCH_VERSION = 14
 
 
 class RomPatchError(RuntimeError):
@@ -135,6 +139,97 @@ PATCHES = [
             "c0035fd6fd7b05a9f53300f9f44f07a9fd430191f30300aa"
             "93720194098840f9f40300aa15400091e80300aa"
             "e01300f93f0101f1c300005480620491e10315aa"
+        ),
+    },
+    {
+        "name": "nemuinit-disable-sigstop-from-file",
+        # nemuinit 从文件读出 PID 后调用 kill(pid, SIGSTOP)（0x18AD70）。
+        # 惩罚链会用它冻结 adbd/surfaceflinger；把该调用改为 NOP。
+        "elf": "/system/bin/nemuinit",
+        "offset": 0x18AD40,
+        "old": bytes.fromhex(
+            "1f0109ebc0000054000100b9480540f908110091480500f9"
+            "04000014e1630291e0030aaaeb0b0094e09b40b961028052"
+            "345a0a94a1ffff17e00314aa355a0a94"
+        ),
+        "new": bytes.fromhex(
+            "1f0109ebc0000054000100b9480540f908110091480500f9"
+            "04000014e1630291e0030aaaeb0b0094e09b40b961028052"
+            "1f2003d5a1ffff17e00314aa355a0a94"
+        ),
+    },
+    {
+        "name": "runtime-disable-freeze-sigstop",
+        # libandroid_runtime 内静态链接了与 nemuinit 相同的 Rust 惩罚库；
+        # freeze() 从文件读取 PID 后 kill(pid, SIGSTOP)（0x4D5F64）。
+        "elf": "/system/lib64/libandroid_runtime.so",
+        "offset": 0x4D5F4C,
+        "old": bytes.fromhex(
+            "04000014e1a30291e0030aaaf25b1194e0ab40b961028052"
+            "a3591194a1ffff17"
+        ),
+        "new": bytes.fromhex(
+            "04000014e1a30291e0030aaaf25b1194e0ab40b961028052"
+            "1f2003d5a1ffff17"
+        ),
+    },
+    {
+        "name": "runtime-disable-sigstop-wrapper",
+        # 低层 SIGSTOP 包装函数（0x5113A4）：调用 kill(pid, 19)。
+        "elf": "/system/lib64/libandroid_runtime.so",
+        "offset": 0x5113A4,
+        "old": bytes.fromhex(
+            "fd7bbfa9fd03009161028052906c1094fd7bc1a8c0035fd6"
+            "fd7bbfa9fd030091"
+        ),
+        "new": bytes.fromhex(
+            "c0035fd6fd03009161028052906c1094fd7bc1a8c0035fd6"
+            "fd7bbfa9fd030091"
+        ),
+    },
+    {
+        "name": "bionic-kill-ignore-sigstop",
+        # bionic kill(pid, 19) 改为 kill(pid, 0)：全局忽略 SIGSTOP，但保留
+        # 其他信号与错误处理。APEX payload 在镜像中有 2 份副本。
+        "elf": "/apex/com.android.runtime/lib64/bionic/libc.so",
+        "offset": 0xA0350,
+        "expected_total": 2,
+        "old": bytes.fromhex(
+            "281080d2010000d41f0440b1009480dac8eaff54c0035fd6"
+            "1f2003d51f2003d5"
+        ),
+        "new": bytes.fromhex(
+            "3f4c0071e103811a281080d2010000d41f0440b1a8eaff54"
+            "c0035fd61f2003d5"
+        ),
+    },
+    {
+        "name": "bionic-tgkill-ignore-sigstop",
+        # tgkill(tgid, tid, 19) 同样降级为 0 号信号。
+        "elf": "/apex/com.android.runtime/lib64/bionic/libc.so",
+        "offset": 0xA0370,
+        "expected_total": 2,
+        "old": bytes.fromhex(
+            "681080d2010000d41f0440b1009480dac8e9ff54c0035fd6"
+            "1f2003d51f2003d5"
+        ),
+        "new": bytes.fromhex(
+            "5f4c0071e203821a681080d2010000d41f0440b1a8e9ff54"
+            "c0035fd61f2003d5"
+        ),
+    },
+    {
+        "name": "init-disable-vold-reboot-on-failure",
+        # AOSP init 对 vold 崩溃的兜底：reboot_on_failure reboot,vold-failed。
+        # 惩罚链会让 vold 反复崩溃，最终触发整机重启；把整行改成注释。
+        "elf": "/system/etc/init/hw/init.rc",
+        "offset": 0x0,  # 位置由窗口唯一匹配决定
+        "old": bytes.fromhex(
+            "7265626f6f745f6f6e5f6661696c757265207265626f6f742c"
+            "766f6c642d6661696c6564"
+        ),
+        "new": bytes.fromhex(
+            "23" + "20" * 35
         ),
     },
 ]
