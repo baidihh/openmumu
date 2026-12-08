@@ -1,12 +1,16 @@
 """MuMu 1.9.8 Guest 稳定性补丁。
 
-根因：vold 内嵌的 libcrack_check/AndroidRuntime 校验链会在运行约数百秒后
-停止 surfaceflinger/adbd、写 /proc/sysrq-trigger；init 的自定义属性分支还会
-析构仍 joinable 的 std::thread，导致 PID 1 SIGABRT。
+根因：vold / nemuinit / mediaserver 内嵌的 libcrack_check/AndroidRuntime 校验链
+会在运行约数百秒后停止 surfaceflinger/adbd、写 /proc/sysrq-trigger；init 的
+自定义属性分支还会析构仍 joinable 的 std::thread，导致 PID 1 SIGABRT。
 
-这里只修改三个已核实的 AArch64 指令点，不修改 nemuinit 的会员判断，也不
-绕过 vold 的磁盘/网络功能。不同 ROM 必须按完整指令窗口唯一匹配，禁止套用
-固定偏移。
+nemuinit 与 mediaserver 的惩罚动作由 libcrack_check::apptools::punish_process
+派生线程执行，把该函数入口改为直接返回可以关闭这些线程；但 MuMu 的试用期
+定时器仍会经 system_server / nemuinit 发送 ctl.stop 与 SIGSTOP，无法只靠
+Guest 二进制补丁完全消除，需要配合 watchdog 自动恢复。
+
+这里只修改已核实的 AArch64 指令点，不修改 nemuinit 的会员判断，也不绕过 vold
+的磁盘/网络功能。不同 ROM 必须按完整指令窗口唯一匹配，禁止套用固定偏移。
 """
 
 from __future__ import annotations
@@ -22,7 +26,7 @@ from pathlib import Path
 from . import config
 
 STATE_PATH = config.HOME / "rom-patches.json"
-PATCH_VERSION = 4
+PATCH_VERSION = 7
 
 
 class RomPatchError(RuntimeError):
@@ -100,7 +104,51 @@ PATCHES = [
             "e01300f9"
         ),
     },
+    {
+        "name": "nemuinit-disable-punish-process",
+        "elf": "/system/bin/nemuinit",
+        "offset": 0x1B1BD8,
+        "old": bytes.fromhex(
+            "ff0302d1fd7b05a9f53300f9f44f07a9fd430191f30300aa"
+            "32750194098840f9f40300aa15400091e80300aa"
+            "e01300f93f0101f1c300005480620491e10315aa"
+        ),
+        "new": bytes.fromhex(
+            "c0035fd6fd7b05a9f53300f9f44f07a9fd430191f30300aa"
+            "32750194098840f9f40300aa15400091e80300aa"
+            "e01300f93f0101f1c300005480620491e10315aa"
+        ),
+    },
+    {
+        "name": "mediaserver-disable-punish-process",
+        "elf": "/system/bin/mediaserver",
+        "offset": 0x17B030,
+        # vold 与 mediaserver 静态链接了同一份 libcrack，窗口在全盘共 2 份；
+        # 两份都应改为直接返回（其中 vold 通常已被上面的补丁命中）。
+        "expected_total": 2,
+        "old": bytes.fromhex(
+            "ff0302d1fd7b05a9f53300f9f44f07a9fd430191f30300aa"
+            "93720194098840f9f40300aa15400091e80300aa"
+            "e01300f93f0101f1c300005480620491e10315aa"
+        ),
+        "new": bytes.fromhex(
+            "c0035fd6fd7b05a9f53300f9f44f07a9fd430191f30300aa"
+            "93720194098840f9f40300aa15400091e80300aa"
+            "e01300f93f0101f1c300005480620491e10315aa"
+        ),
+    },
 ]
+
+
+def _find_all(mm: mmap.mmap, needle: bytes) -> list[int]:
+    positions: list[int] = []
+    start = 0
+    while True:
+        pos = mm.find(needle, start)
+        if pos < 0:
+            return positions
+        positions.append(pos)
+        start = pos + 1
 
 
 def _find_matches(mm: mmap.mmap, needle: bytes) -> list[int]:
@@ -114,6 +162,53 @@ def _find_matches(mm: mmap.mmap, needle: bytes) -> list[int]:
         if len(positions) > 1:
             return positions
         start = pos + 1
+
+
+def _merge_writes(
+    writes: list[tuple[int, bytes, bytes, str]],
+) -> list[tuple[int, bytes, bytes, str]]:
+    """合并互相重叠的写入窗口。
+
+    vold 与 mediaserver 共用同一份 libcrack 时，vold 的补丁窗口会把
+    mediaserver 窗口的前半段包含在内；两者对重叠区域的改写一致，合并为
+    一个更大的写入即可，否则后一次写入前的字节校验会因前一次写入而失败。
+    """
+    merged: list[tuple[int, bytes, bytes, str]] = []
+    for position, old_data, new_data, name in sorted(writes, key=lambda item: item[0]):
+        length = len(new_data)
+        while True:
+            target = None
+            for i, (pos, old, new, _) in enumerate(merged):
+                if position < pos + len(new) and pos < position + length:
+                    target = i
+                    break
+            if target is None:
+                merged.append((position, old_data, new_data, name))
+                break
+            pos, old, new, prev_name = merged.pop(target)
+            lo = min(pos, position)
+            hi = max(pos + len(new), position + length)
+            old_buf = bytearray(hi - lo)
+            old_buf[pos - lo : pos - lo + len(old)] = old
+            new_buf = bytearray(hi - lo)
+            filled = bytearray(hi - lo)
+            new_buf[pos - lo : pos - lo + len(new)] = new
+            filled[pos - lo : pos - lo + len(new)] = b"\x01" * len(new)
+            for offset in range(position, position + length):
+                index = offset - lo
+                old_byte = old_data[offset - position]
+                new_byte = new_data[offset - position]
+                if filled[index]:
+                    if new_buf[index] != new_byte:
+                        raise RomPatchError(
+                            f"{name} 与其他补丁窗口重叠且改写内容冲突"
+                        )
+                else:
+                    old_buf[index] = old_byte
+                    new_buf[index] = new_byte
+                    filled[index] = 1
+            position, old_data, new_data, name = lo, bytes(old_buf), bytes(new_buf), prev_name
+    return merged
 
 
 def _disable_sysrq_strings(mm: mmap.mmap) -> list[int]:
@@ -144,29 +239,36 @@ assert len(ODSIGN_OLD) == len(ODSIGN_NEW)
 def patch_raw_image(raw_path: Path) -> dict:
     """在 raw 磁盘镜像中定位并应用补丁；可重复执行。"""
     statuses: list[dict] = []
-    writes: list[tuple[int, bytes, str]] = []
+    writes: list[tuple[int, bytes, bytes, str]] = []
     with raw_path.open("r+b") as fh:
         with mmap.mmap(fh.fileno(), 0, access=mmap.ACCESS_READ) as mm:
             for spec in PATCHES:
-                old_positions = _find_matches(mm, spec["old"])
-                new_positions = _find_matches(mm, spec["new"])
-                if len(old_positions) == 1 and not new_positions:
-                    writes.append((old_positions[0], spec["new"], spec["name"]))
-                    state = "patched"
-                elif not old_positions and len(new_positions) == 1:
-                    state = "already_patched"
-                else:
+                old_positions = _find_all(mm, spec["old"])
+                new_positions = _find_all(mm, spec["new"])
+                expected = int(spec.get("expected_total", 1))
+                if len(old_positions) + len(new_positions) != expected:
                     raise RomPatchError(
                         f"无法唯一识别 {spec['name']}："
-                        f"original={len(old_positions)}, patched={len(new_positions)}。"
+                        f"original={len(old_positions)}, patched={len(new_positions)}, "
+                        f"expected_total={expected}。"
                         "该 ROM 可能不是受支持的 1.9.8，已停止修改。"
                     )
+                if old_positions:
+                    for position in old_positions:
+                        writes.append(
+                            (position, spec["old"], spec["new"], spec["name"])
+                        )
+                    state = "patched"
+                else:
+                    state = "already_patched"
                 statuses.append({"name": spec["name"], "state": state})
             sysrq_positions = _disable_sysrq_strings(mm)
             odsign_old = _find_matches(mm, ODSIGN_OLD)
             odsign_new = _find_matches(mm, ODSIGN_NEW)
             if len(odsign_old) == 1 and not odsign_new:
-                writes.append((odsign_old[0], ODSIGN_NEW, "odsign-oneshot"))
+                writes.append(
+                    (odsign_old[0], ODSIGN_OLD, ODSIGN_NEW, "odsign-oneshot")
+                )
                 statuses.append({"name": "odsign-oneshot", "state": "patched"})
             elif not odsign_old and len(odsign_new) == 1:
                 statuses.append({"name": "odsign-oneshot", "state": "already_patched"})
@@ -175,14 +277,13 @@ def patch_raw_image(raw_path: Path) -> dict:
                     "无法唯一识别 odsign.rc 的 disabled 注释行；停止修改。"
                 )
             mm.close()
-        expected_old = {spec["name"]: spec["old"] for spec in PATCHES}
-        expected_old["odsign-oneshot"] = ODSIGN_OLD
-        for position, data, name in writes:
+        writes = _merge_writes(writes)
+        for position, old_data, new_data, name in writes:
             fh.seek(position)
-            if fh.read(len(data)) != expected_old[name]:
+            if fh.read(len(old_data)) != old_data:
                 raise RomPatchError(f"{name} 在写入前发生变化，已停止")
             fh.seek(position)
-            fh.write(data)
+            fh.write(new_data)
             fh.flush()
         for position in sysrq_positions:
             fh.seek(position)

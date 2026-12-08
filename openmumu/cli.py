@@ -18,6 +18,7 @@ from . import (
     instances,
     rom_patch,
     surface,
+    watchdog,
 )
 from .client import Client, MuMuError, daemon_info, start_daemon, stop_daemon
 
@@ -420,6 +421,16 @@ def _run_open(args) -> int:
     return 0
 
 
+def _run_watchdog(args) -> int:
+    return watchdog.run(
+        args.index,
+        interval=args.interval,
+        timeout=args.timeout,
+        failures=args.failures,
+        once=args.once,
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="mumuctl",
@@ -574,6 +585,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     cmd("hide", lambda a: (_print_json(_client(a).hide()) or 0), "隐藏模拟器窗口")
     cmd("show", lambda a: (_print_json(_client(a).show()) or 0), "显示模拟器窗口")
+    p = cmd("watchdog", None, "监控 ADB shell，卡死时自动重启实例")
+    p.add_argument("index", type=int)
+    p.add_argument("--interval", type=float, default=20, help="检查间隔秒数")
+    p.add_argument("--timeout", type=float, default=8, help="单次 shell 超时秒数")
+    p.add_argument("--failures", type=int, default=2, help="连续失败几次后重启")
+    p.add_argument("--once", action="store_true", help="只检查一次，不循环")
     cmd("token", lambda a: (print(engine.mint_token(config.load_config())), 0)[1], "打印引擎启动 token")
     return parser
 
@@ -584,6 +601,8 @@ def main(argv=None) -> int:
     try:
         if args.command == "open":
             return _run_open(args)
+        if args.command == "watchdog":
+            return _run_watchdog(args)
         if args.command == "list":
             return _run_list(args)
         if args.command == "compat":
