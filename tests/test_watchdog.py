@@ -21,6 +21,33 @@ class WatchdogTest(unittest.TestCase):
         self.assertEqual(code, 1)
         recover.assert_not_called()
 
+    def test_framework_focus_detection(self):
+        adb = mock.Mock()
+        adb.shell.return_value = "  mCurrentFocus=null\n"
+        with mock.patch.object(watchdog, "_adb_for", return_value=(adb, 16512)):
+            ok, detail = watchdog.check_framework(4)
+        self.assertFalse(ok)
+        self.assertIn("无焦点", detail)
+        adb.shell.return_value = (
+            "  mCurrentFocus=Window{1 u0 app.lawnchair/.LawnchairLauncher}\n"
+        )
+        with mock.patch.object(watchdog, "_adb_for", return_value=(adb, 16512)):
+            ok, _ = watchdog.check_framework(4)
+        self.assertTrue(ok)
+
+    def test_framework_failure_restarts_health_before_vm(self):
+        with mock.patch.object(
+            watchdog, "check_health", return_value=(True, "ok")
+        ), mock.patch.object(
+            watchdog, "check_framework", return_value=(False, "无焦点")
+        ), mock.patch.object(
+            watchdog, "recover_health", return_value=True
+        ) as health, mock.patch.object(watchdog, "recover") as recover:
+            code = watchdog.run(4, once=True, failures=1)
+        self.assertEqual(code, 0)
+        health.assert_called_once_with(4)
+        recover.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

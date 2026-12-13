@@ -30,7 +30,7 @@ from pathlib import Path
 from . import config
 
 STATE_PATH = config.HOME / "rom-patches.json"
-PATCH_VERSION = 14
+PATCH_VERSION = 15
 
 
 class RomPatchError(RuntimeError):
@@ -216,6 +216,58 @@ PATCHES = [
         "new": bytes.fromhex(
             "5f4c0071e203821a681080d2010000d41f0440b1a8e9ff54"
             "c0035fd61f2003d5"
+        ),
+    },
+    {
+        "name": "android-runtime-disable-null-write-suicide",
+        # AndroidRuntime::MessageHandlerImpl::handleMessage 的惩罚分支会执行
+        # mov w8,#0x10; mov w9,#1; strb w9,[x8]，故意写绝对地址 0x10 触发
+        # SIGSEGV。nemuinit/mediaserver/system_server/vold 等共有 5 份。
+        "elf": "AndroidRuntime",
+        "offset": 0x0,
+        "expected_total": 5,
+        "old": bytes.fromhex("080280522900805209010039"),
+        "new": bytes.fromhex("08028052290080521f2003d5"),
+    },
+    {
+        "name": "nemuinit-disable-brk-suicide",
+        # 同一 handleMessage 的另一惩罚分支：brk #1 触发 SIGTRAP。
+        # 改为跳到函数尾部的正常返回路径（0x18b798）。
+        "elf": "/system/bin/nemuinit",
+        "offset": 0x18B7B8,
+        "old": bytes.fromhex(
+            "fd7bc4a8c0035fd6e0430391df540a94200020d4"
+            "201600f0002024915f570a94"
+        ),
+        "new": bytes.fromhex(
+            "fd7bc4a8c0035fd6e0430391df540a94f4ffff17"
+            "201600f0002024915f570a94"
+        ),
+    },
+    {
+        "name": "mediaserver-disable-brk-suicide",
+        "elf": "/system/bin/mediaserver",
+        "offset": 0x3EDF7C,
+        "old": bytes.fromhex(
+            "fd7bc4a8c0035fd6e04303919e790094200020d4"
+            "600200d000a00b918e790094"
+        ),
+        "new": bytes.fromhex(
+            "fd7bc4a8c0035fd6e04303919e790094f4ffff17"
+            "600200d000a00b918e790094"
+        ),
+    },
+    {
+        "name": "system-server-disable-brk-suicide",
+        "elf": "/system/lib64/libandroid_servers.so",
+        "offset": 0x3C1260,
+        "old": bytes.fromhex(
+            "fd7bc4a8c0035fd6e043039161e91094200020d4"
+            "c02400d000003b9191ec1094"
+        ),
+        "new": bytes.fromhex(
+            "fd7bc4a8c0035fd6e043039161e91094f4ffff17"
+            "c02400d000003b9191ec1094"
         ),
     },
     {

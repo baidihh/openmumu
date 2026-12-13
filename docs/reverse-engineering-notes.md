@@ -617,3 +617,43 @@ CI（token 向量/兼容判定/CLI 单测；MuMu 集成测试标记为可选）�
 
 - 继续定位 `NemuInitManager` 与各定时器的触发条件，彻底移除惩罚逻辑而非屏蔽
 - 观察 system_server / vold 的周期性崩溃是否影响长时间稳定性
+
+## 13. AndroidRuntime 自毁与 health HAL 阻塞（2026-12-14）
+
+### 新现象
+
+SIGSTOP 免疫后，ADB 仍长期正常，但桌面会再次冻结、旋转或失去焦点。
+`/data/anr` 与 crash buffer 显示 system_server 每 2–4 分钟重启一次：
+
+- 主线程在 `BatteryService.onStart → IHealth.getService → interfaceChain`
+  同步 Binder 调用中永久阻塞；
+- `android.hardware.health@2.0-service` 只剩主线程，Binder 线程池消失；
+- 直接重启 `health-hal-2-0` 后，system_server 可完成启动，桌面恢复。
+
+### 根因
+
+`nemuinit`、`mediaserver`、`system_server`（`libandroid_servers.so`）以及
+vold 等进程的 `AndroidRuntime::MessageHandlerImpl::handleMessage` 中存在
+人为自毁分支，而非普通空指针：
+
+```asm
+mov w8, #0x10
+mov w9, #1
+strb w9, [x8]     // 向绝对地址 0x10 写 1，触发 SIGSEGV
+...
+brk #1            // 另一分支触发 SIGTRAP
+```
+
+崩溃地址固定为 `0x10`，tombstone 中 fault addr 也是 `0x10`。这些进程反复
+崩溃后，system_server 重启并在获取 health HAL 时被残留 Binder 状态卡住。
+
+### 补丁（`PATCH_VERSION = 15`）
+
+1. 全盘 5 份 `mov w8,#0x10; mov w9,#1; strb w9,[x8]` 中的 `strb` 改为 NOP
+2. nemuinit / mediaserver / libandroid_servers 的 `brk #1` 改为跳转到各自
+   `handleMessage` 的正常返回路径，保留其他消息处理逻辑
+3. watchdog 新增 framework 焦点检测：
+   - ADB 正常但 `mCurrentFocus=null` 连续达到阈值时，先重启 health HAL
+   - 90 秒内焦点未恢复才升级为整机重启
+   - 新增 2 个单元测试，总计 35 个测试通过
+
