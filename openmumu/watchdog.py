@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import re
 import sys
 import time
+from datetime import datetime
 
 from . import config, instances
 from .adb import Adb, AdbError
@@ -79,6 +81,63 @@ def recover_health(index: int, timeout: float = 90) -> bool:
     return False
 
 
+def check_engine(index: int, stale_seconds: float = 45) -> tuple[bool, str]:
+    """检查宿主引擎 RenderBiz 心跳。
+
+    Guest 内 ADB/输入正常时，macOS 客户区事件仍可能随渲染主线程卡死。
+    console.log 每 10 秒记录一次 __ping；只有最近的 start 没有 completed
+    且明确 timeout，或日志超过 stale_seconds 未更新时才判定异常。
+    """
+    bundle = instances.bundle_for_index(index)
+    if bundle is None:
+        return False, f"实例 {index} 不存在"
+    path = bundle / "logs" / "console.log"
+    try:
+        lines = path.read_text(errors="ignore").splitlines()[-400:]
+    except OSError as exc:
+        return True, f"无法读取引擎日志：{exc}"
+    events = []
+    pending_ping_id = None
+    for line in lines:
+        match = re.match(r"(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})", line)
+        if not match:
+            continue
+        try:
+            stamp = datetime.strptime(match.group(1), "%Y-%m-%d %H:%M:%S")
+        except ValueError:
+            continue
+        id_match = re.search(r"system operation (?:start|completed|failed) id=(\d+)", line)
+        operation_id = id_match.group(1) if id_match else None
+        if "system operation start" in line and "name=__ping" in line:
+            pending_ping_id = operation_id
+            events.append((stamp, "start", line))
+        elif "system operation completed" in line and (
+            "name=__ping" in line or operation_id == pending_ping_id
+        ):
+            pending_ping_id = None
+            events.append((stamp, "completed", line))
+        elif (
+            "system operation failed" in line
+            and "timeout" in line
+            and operation_id == pending_ping_id
+        ):
+            pending_ping_id = None
+            events.append((stamp, "timeout", line))
+    if not events:
+        return True, "no-ping-log"
+    last_stamp, last_kind, last_line = events[-1]
+    age = (datetime.now() - last_stamp).total_seconds()
+    if last_kind == "timeout":
+        return False, f"引擎 __ping 超时：{last_line[-160:]}"
+    if age > stale_seconds:
+        return False, f"引擎心跳日志已 {age:.0f}s 未更新"
+    if last_kind == "start":
+        # 单次 start 后只有 15 秒超时窗口，不能立即误判。
+        if age > 25:
+            return False, f"引擎 __ping 已 {age:.0f}s 未完成"
+    return True, "ok"
+
+
 def recover(index: int, boot_timeout: float = 180, attempts: int = 2) -> bool:
     """关闭并重新启动实例，等待 Android 启动完成。"""
     client = Client()
@@ -115,8 +174,12 @@ def run(
 ) -> int:
     strikes = 0
     framework_strikes = 0
+    engine_strikes = 0
     recovered = False
+    remediated = False
+    healthy = False
     while True:
+        healthy = False
         ok, detail = check_health(index, timeout)
         stamp = time.strftime("%H:%M:%S")
         if ok:
@@ -124,8 +187,27 @@ def run(
             framework_ok, framework_detail = check_framework(index, timeout)
             if framework_ok:
                 framework_strikes = 0
-                print(f"[{stamp}] 实例 {index} 正常", flush=True)
+                engine_ok, engine_detail = check_engine(index)
+                if engine_ok:
+                    engine_strikes = 0
+                    healthy = True
+                    print(f"[{stamp}] 实例 {index} 正常", flush=True)
+                else:
+                    engine_strikes += 1
+                    print(
+                        f"[{stamp}] 宿主引擎异常"
+                        f"（{engine_strikes}/{failures}）：{engine_detail}",
+                        flush=True,
+                    )
+                    if engine_strikes >= failures:
+                        print(
+                            f"[{stamp}] 正在重启卡死的宿主引擎 ...",
+                            flush=True,
+                        )
+                        recovered = recover(index)
+                        engine_strikes = 0
             else:
+                engine_strikes = 0
                 framework_strikes += 1
                 print(
                     f"[{stamp}] 实例 {index} framework 异常"
@@ -137,6 +219,7 @@ def run(
                     if recover_health(index):
                         print(f"[{stamp}] health HAL 恢复成功", flush=True)
                         framework_strikes = 0
+                        remediated = True
                     else:
                         print(
                             f"[{stamp}] health HAL 恢复失败，升级为整机重启",
@@ -147,6 +230,7 @@ def run(
                         framework_strikes = 0
         else:
             framework_strikes = 0
+            engine_strikes = 0
             strikes += 1
             print(
                 f"[{stamp}] 实例 {index} 异常（{strikes}/{failures}）：{detail}",
@@ -166,5 +250,5 @@ def run(
                     print(f"[{stamp}] 实例 {index} 恢复失败", file=sys.stderr)
                 strikes = 0
         if once:
-            return 0 if (ok or recovered) else 1
+            return 0 if (healthy or remediated or recovered) else 1
         time.sleep(interval)

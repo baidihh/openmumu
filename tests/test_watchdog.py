@@ -48,6 +48,40 @@ class WatchdogTest(unittest.TestCase):
         health.assert_called_once_with(4)
         recover.assert_not_called()
 
+    def test_engine_timeout_triggers_recovery(self):
+        with mock.patch.object(
+            watchdog, "check_health", return_value=(True, "ok")
+        ), mock.patch.object(
+            watchdog, "check_framework", return_value=(True, "ok")
+        ), mock.patch.object(
+            watchdog, "check_engine", return_value=(False, "__ping 超时")
+        ), mock.patch.object(watchdog, "recover", return_value=True) as recover:
+            code = watchdog.run(4, once=True, failures=1)
+        self.assertEqual(code, 0)
+        recover.assert_called_once_with(4)
+
+    def test_check_engine_detects_recent_timeout(self):
+        import tempfile
+        from pathlib import Path
+        from datetime import datetime
+
+        with tempfile.TemporaryDirectory() as tmp:
+            logs = Path(tmp) / "logs"
+            logs.mkdir()
+            stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            (logs / "console.log").write_text(
+                f"{stamp} MuMuEmulator[1] [RenderBiz] system operation "
+                "start id=1 name=__ping\n"
+                f"{stamp} MuMuEmulator[1] [RenderBiz] system operation "
+                "failed id=1 code=-6666 reason=timeout\n"
+            )
+            with mock.patch.object(
+                watchdog.instances, "bundle_for_index", return_value=Path(tmp)
+            ):
+                ok, detail = watchdog.check_engine(4)
+        self.assertFalse(ok)
+        self.assertIn("timeout", detail)
+
 
 if __name__ == "__main__":
     unittest.main()

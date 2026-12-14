@@ -8,7 +8,7 @@ macOS（Apple Silicon）上的 MuMuPlayer 本地控制台与自动化工具：�
 
 - 支持 MuMuPlayer **1.9.8 / 1.10.6**（引擎补丁按版本区分）
 - Guest ROM 稳定性补丁仅对 **1.9.8** 生效
-- 35 个单元测试通过
+- 37 个单元测试通过
 
 ## 功能
 
@@ -16,7 +16,7 @@ macOS（Apple Silicon）上的 MuMuPlayer 本地控制台与自动化工具：�
 - **引擎**：本地 token、引擎认证补丁、版本/哈希兼容性校验
 - **自动化**：ADB shell、安装/卸载 APK、应用启停、截图、UI dump、点击/滑动/文本/按键、logcat、文件推送/拉取
 - **稳定性**：Guest 侧 init/vold 校验链补丁、`kill/tgkill` 的 SIGSTOP 免疫、禁用 AndroidRuntime 自毁分支、关闭 vold 崩溃重启（`openmumu/rom_patch.py`）
-- **看护**：`watchdog` 同时检查 ADB 与窗口焦点；framework 卡住时先重启 health HAL，无效再重启实例
+- **看护**：`watchdog` 检查 ADB、窗口焦点与宿主 `__ping` 心跳；framework 卡住时先重启 health HAL，宿主渲染引擎卡死或心跳超时时重启实例
 - **兼容性**：`doctor` / `compat` / `probe`，未知版本拒绝盲改
 
 ## 快速开始
