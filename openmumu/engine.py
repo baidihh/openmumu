@@ -544,9 +544,18 @@ def stop(pid: int, adb_port: int | None, cfg: dict, timeout: float = 25.0) -> No
 def set_visible(pid: int, visible: bool) -> None:
     if not pid_alive(pid):
         return
-    script = (
-        'tell application "System Events" to set visible of '
-        f'(first process whose unix id is {int(pid)}) to '
-        + ("true" if visible else "false")
-    )
+    if visible:
+        # 仅 set visible:true 不会把窗口带到前台；在多窗口/全屏应用覆盖时，
+        # 用户看到的是“模拟器仍在运行但点击无效”。
+        script = (
+            'tell application "System Events" to tell '
+            f'(first process whose unix id is {int(pid)})\n'
+            "set visible to true\nset frontmost to true\n"
+            "end tell"
+        )
+    else:
+        script = (
+            'tell application "System Events" to set visible of '
+            f'(first process whose unix id is {int(pid)}) to false'
+        )
     subprocess.run(["osascript", "-e", script], capture_output=True, timeout=10)
